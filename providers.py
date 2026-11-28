@@ -20,6 +20,9 @@ DEFAULT_CONFIG = {
             "endpoint": "https://image.pollinations.ai/prompt",
             "model": "flux",
             "api_key": "",
+            "key_url": "",
+            "key_help_ar": "مجاني بالكامل ولا يحتاج مفتاح API.",
+            "key_help_en": "Completely free — no API key required.",
             "enabled": True,
             "builtin": True,
         },
@@ -31,6 +34,9 @@ DEFAULT_CONFIG = {
             "endpoint": "https://image.pollinations.ai/prompt",
             "model": "turbo",
             "api_key": "",
+            "key_url": "",
+            "key_help_ar": "مجاني بالكامل ولا يحتاج مفتاح API.",
+            "key_help_en": "Completely free — no API key required.",
             "enabled": True,
             "builtin": True,
         },
@@ -42,6 +48,9 @@ DEFAULT_CONFIG = {
             "endpoint": "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
             "model": "black-forest-labs/FLUX.1-schnell",
             "api_key": "",
+            "key_url": "https://huggingface.co/settings/tokens",
+            "key_help_ar": "افتح الرابط، سجّل الدخول بحساب مجاني، أنشئ Token من نوع Read والصقه هنا.",
+            "key_help_en": "Open link, sign in, create a Read token, and paste it here.",
             "enabled": True,
             "builtin": True,
         },
@@ -57,6 +66,14 @@ def load_config(config_path: Path) -> dict:
             merged.update(data)
             if "providers" not in data:
                 merged["providers"] = DEFAULT_CONFIG["providers"]
+            else:
+                builtin_map = {p["id"]: p for p in DEFAULT_CONFIG["providers"]}
+                for p in merged["providers"]:
+                    b = builtin_map.get(p.get("id"))
+                    if b:
+                        for k in ("key_url", "key_help_ar", "key_help_en"):
+                            if k not in p:
+                                p[k] = b.get(k, "")
             return merged
         except Exception:
             pass

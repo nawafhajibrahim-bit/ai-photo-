@@ -61,8 +61,11 @@
   .btn-upscale { background: var(--purple); color: #faf5ff; }
 
   .gallery { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 10px; }
-  .gallery img { width: 100%; height: 110px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; }
-  .gallery img:hover { border-color: var(--accent); }
+  .gallery-item { position: relative; border-radius: 8px; overflow: hidden; }
+  .gallery-item img { width: 100%; height: 110px; object-fit: cover; border-radius: 8px; cursor: pointer; border: 2px solid transparent; display: block; }
+  .gallery-item img:hover { border-color: var(--accent); }
+  .gallery-del { position: absolute; top: 5px; left: 5px; background: rgba(15,23,42,0.82); color: #fca5a5; border: 1px solid rgba(239,68,68,0.5); border-radius: 6px; padding: 2px 6px; font-size: 0.76rem; cursor: pointer; opacity: 0.85; }
+  .gallery-del:hover { opacity: 1; background: #dc2626; color: #fff; }
 
   /* GPU Monitor */
   .gpu-wrap { max-width: 1180px; margin: 18px auto 0; }
@@ -345,7 +348,7 @@ const I18N = {
     lblModel: "النموذج المحلي (Model)",
     lblPrompt: "الوصف (Prompt — عربي أو إنجليزي)",
     btnTranslate: "🌐 ترجمة للإنجليزية",
-    lblAutotran: "ترجمة تلقائية للعربي",
+    lblAutotran: "ترجمة تلقائية (عربي ← إنجليزي)",
     lblStyle: "تحسين الأسلوب (Style)",
     lblSeed: "Seed (-1 عشوائي)",
     lblNeg: "الوصف السلبي (Negative Prompt)",
@@ -367,7 +370,7 @@ const I18N = {
     mTitle: "📦 إدارة النماذج المحلية",
     sTitle: "⚙️ الإعدادات ومزودو API الخارجيين",
     sLang: "لغة الواجهة (Language)",
-    sTran: "ترجمة الوصف العربي تلقائياً",
+    sTran: "ترجمة تلقائية (من العربية إلى الإنجليزية)",
     sProviders: "☁️ مزودو توليد الصور الخارجيون (APIs)",
     sAdd: "➕ إضافة مزود API جديد",
     sPname: "الاسم (Name)", sPtype: "النوع (Type)", sAddbtn: "إضافة المزود",
@@ -387,7 +390,7 @@ const I18N = {
     lblModel: "Local Model",
     lblPrompt: "Prompt (Arabic or English)",
     btnTranslate: "🌐 Translate to English",
-    lblAutotran: "Auto-translate Arabic",
+    lblAutotran: "Auto-translate (Arabic → English)",
     lblStyle: "Style Enhancer",
     lblSeed: "Seed (-1 random)",
     lblNeg: "Negative Prompt",
@@ -649,11 +652,19 @@ function renderProviders() {
   (appConfig.providers || []).forEach(p => {
     const div = document.createElement('div');
     div.className = 'item-card';
+    const helpText = lang === 'ar' ? (p.key_help_ar || '') : (p.key_help_en || '');
+    const keyLink = p.key_url
+      ? `<a href="${p.key_url}" target="_blank" rel="noopener" style="color:var(--accent);font-size:0.78rem;text-decoration:underline;margin-inline-end:8px;">🔑 ${lang === 'ar' ? 'الحصول على المفتاح' : 'Get API Key'}</a>`
+      : '';
+    const helpLine = (helpText || keyLink)
+      ? `<div style="margin-top:5px;font-size:0.77rem;color:var(--muted);line-height:1.4">${keyLink}${helpText}</div>`
+      : '';
     div.innerHTML = `
       <div style="flex:1;min-width:220px">
         <div style="font-weight:bold">${lang === 'en' ? (p.name_en || p.name) : p.name}</div>
         <div style="font-size:0.78rem;color:var(--muted)">${p.type} • ${p.model}</div>
-        <input style="margin-top:6px;font-size:0.8rem" type="password" placeholder="API Key (optional)" value="${p.api_key || ''}" onchange="updateProviderKey('${p.id}', this.value)">
+        ${helpLine}
+        <input style="margin-top:6px;font-size:0.8rem" type="password" placeholder="API Key (${lang === 'ar' ? 'اختياري' : 'optional'})" value="${p.api_key || ''}" onchange="updateProviderKey('${p.id}', this.value)">
       </div>
       <div style="display:flex;gap:8px;align-items:center">
         <label class="chk-label"><input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="toggleProvider('${p.id}', this.checked)"> ON</label>
@@ -742,11 +753,34 @@ async function loadGallery() {
   const el = document.getElementById('gallery');
   el.innerHTML = '';
   (g.images || []).forEach(url => {
+    const fname = url.split('/').pop();
+    const wrap = document.createElement('div');
+    wrap.className = 'gallery-item';
     const img = document.createElement('img');
     img.src = url;
-    img.onclick = () => showPreview(url, url.split('/').pop(), '', '');
-    el.appendChild(img);
+    img.onclick = () => showPreview(url, fname, '', '');
+    const del = document.createElement('button');
+    del.className = 'gallery-del';
+    del.title = lang === 'ar' ? 'حذف الصورة' : 'Delete image';
+    del.textContent = '🗑️';
+    del.onclick = (e) => { e.stopPropagation(); deleteGalleryImage(fname); };
+    wrap.appendChild(img);
+    wrap.appendChild(del);
+    el.appendChild(wrap);
   });
+}
+
+async function deleteGalleryImage(fname) {
+  const msg = lang === 'ar' ? 'هل تريد حذف هذه الصورة من السجل؟' : 'Delete this image from history?';
+  if (!confirm(msg)) return;
+  const res = await fetch(`/api/gallery/${encodeURIComponent(fname)}`, { method: 'DELETE' });
+  if (res.ok) {
+    if (currentFilename === fname) {
+      currentFilename = null;
+      document.getElementById('preview').innerHTML = `<span id="t-preview-empty" style="color:var(--muted)">${t('previewEmpty')}</span>`;
+    }
+    loadGallery();
+  }
 }
 
 function showPreview(url, filename, badgeText, translatedPrompt) {

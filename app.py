@@ -275,6 +275,16 @@ def api_gallery():
     return {"images": [f"/outputs/{p.name}" for p in imgs[:24]]}
 
 
+@app.delete("/api/gallery/{filename}")
+def api_delete_gallery_image(filename: str):
+    safe_name = Path(filename).name
+    target = OUTPUTS_DIR / safe_name
+    if not target.is_file() or target.suffix.lower() != ".png":
+        raise HTTPException(status_code=404, detail="Image not found")
+    target.unlink()
+    return {"deleted": safe_name}
+
+
 @app.post("/api/generate_stream")
 def generate_image_stream(req: GenerateRequest):
     if not req.prompt.strip():
