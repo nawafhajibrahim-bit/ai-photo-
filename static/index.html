@@ -121,7 +121,10 @@
     <label id="t-lbl-prompt">الوصف (Prompt — عربي أو إنجليزي)</label>
     <textarea id="prompt" placeholder="مثال: مدينة مستقبلية في الصحراء وقت الغروب، إضاءة سينمائية"></textarea>
     <div class="prompt-tools">
-      <button type="button" class="mini-btn" onclick="translatePrompt()" id="t-btn-translate">🌐 ترجمة للإنجليزية</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap">
+        <button type="button" class="mini-btn" onclick="translatePrompt()" id="t-btn-translate">🌐 ترجمة للإنجليزية</button>
+        <button type="button" class="mini-btn" onclick="toggleVoiceInput()" id="voiceBtn">🎤 إدخال صوتي</button>
+      </div>
       <label class="chk-label">
         <input type="checkbox" id="autoTranslateChk" checked onchange="saveQuickSetting()">
         <span id="t-lbl-autotran">ترجمة تلقائية للعربي</span>
@@ -348,6 +351,8 @@ const I18N = {
     lblModel: "النموذج المحلي (Model)",
     lblPrompt: "الوصف (Prompt — عربي أو إنجليزي)",
     btnTranslate: "🌐 ترجمة للإنجليزية",
+    btnVoice: "🎤 إدخال صوتي",
+    btnVoiceStop: "⏹️ جاري الاستماع... اضغط للإيقاف",
     lblAutotran: "ترجمة تلقائية (عربي ← إنجليزي)",
     lblStyle: "تحسين الأسلوب (Style)",
     lblSeed: "Seed (-1 عشوائي)",
@@ -390,6 +395,8 @@ const I18N = {
     lblModel: "Local Model",
     lblPrompt: "Prompt (Arabic or English)",
     btnTranslate: "🌐 Translate to English",
+    btnVoice: "🎤 Voice Input",
+    btnVoiceStop: "⏹️ Listening... Click to Stop",
     lblAutotran: "Auto-translate (Arabic → English)",
     lblStyle: "Style Enhancer",
     lblSeed: "Seed (-1 random)",
@@ -448,7 +455,7 @@ function applyLanguage(newLang) {
   const map = {
     't-title': 'title', 't-btn-models': 'btnModels', 't-btn-settings': 'btnSettings',
     't-btn-lang': 'btnLang', 't-lbl-engine': 'lblEngine', 't-lbl-model': 'lblModel',
-    't-lbl-prompt': 'lblPrompt', 't-btn-translate': 'btnTranslate', 't-lbl-autotran': 'lblAutotran',
+    't-lbl-prompt': 'lblPrompt', 't-btn-translate': 'btnTranslate', 'voiceBtn': 'btnVoice', 't-lbl-autotran': 'lblAutotran',
     't-lbl-style': 'lblStyle', 't-lbl-seed': 'lblSeed', 't-lbl-neg': 'lblNeg',
     't-lbl-speed': 'lblSpeed', 't-p-fast': 'pFast', 't-p-fast-d': 'pFastD',
     't-p-bal': 'pBal', 't-p-bal-d': 'pBalD', 't-p-qual': 'pQual', 't-p-qual-d': 'pQualD',
@@ -665,8 +672,10 @@ function renderProviders() {
         <div style="font-size:0.78rem;color:var(--muted)">${p.type} • ${p.model}</div>
         ${helpLine}
         <input style="margin-top:6px;font-size:0.8rem" type="password" placeholder="API Key (${lang === 'ar' ? 'اختياري' : 'optional'})" value="${p.api_key || ''}" onchange="updateProviderKey('${p.id}', this.value)">
+        <div id="verify-msg-${p.id}" style="margin-top:4px;font-size:0.76rem;color:var(--muted)"></div>
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+        <button class="mini-btn" onclick="verifyProvider('${p.id}')">🔍 ${lang === 'ar' ? 'فحص المفتاح' : 'Verify'}</button>
         <label class="chk-label"><input type="checkbox" ${p.enabled ? 'checked' : ''} onchange="toggleProvider('${p.id}', this.checked)"> ON</label>
         ${p.builtin ? '' : `<button class="danger-btn" onclick="deleteProvider('${p.id}')">🗑️</button>`}
       </div>
@@ -708,6 +717,107 @@ async function addProvider() {
   document.getElementById('newPKey').value = '';
   renderProviders();
   renderEngineDropdown();
+}
+
+async function verifyProvider(id) {
+  const msgEl = document.getElementById(`verify-msg-${id}`);
+  if (msgEl) msgEl.textContent = lang === 'ar' ? 'جاري الفحص...' : 'Checking...';
+  try {
+    const res = await fetch(`/api/providers/${id}/verify`, { method: 'POST' });
+    const data = await res.json();
+    if (msgEl) {
+      msgEl.style.color = data.ok ? '#86efac' : '#fca5a5';
+      msgEl.textContent = data.message || '';
+    }
+  } catch (e) {
+    if (msgEl) {
+      msgEl.style.color = '#fca5a5';
+      msgEl.textContent = e.message;
+    }
+  }
+}
+
+let mediaRecorder = null;
+let audioChunks = [];
+let speechRec = null;
+
+async function toggleVoiceInput() {
+  const btn = document.getElementById('voiceBtn');
+  const promptBox = document.getElementById('prompt');
+
+  // Stop if currently recording via MediaRecorder
+  if (mediaRecorder && mediaRecorder.state === 'recording') {
+    mediaRecorder.stop();
+    btn.textContent = t('btnVoice');
+    btn.style.background = '';
+    return;
+  }
+  // Stop if currently listening via Web Speech API
+  if (speechRec) {
+    speechRec.stop();
+    speechRec = null;
+    btn.textContent = t('btnVoice');
+    btn.style.background = '';
+    return;
+  }
+
+  // Prefer native Web Speech API if available (Chrome/Edge)
+  const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if (SpeechRecognition) {
+    speechRec = new SpeechRecognition();
+    speechRec.lang = lang === 'ar' ? 'ar-SA' : 'en-US';
+    speechRec.interimResults = false;
+    btn.textContent = t('btnVoiceStop');
+    btn.style.background = 'rgba(239,68,68,0.25)';
+    speechRec.onresult = (e) => {
+      const text = e.results[0][0].transcript;
+      promptBox.value = promptBox.value ? `${promptBox.value} ${text}` : text;
+    };
+    speechRec.onend = () => {
+      speechRec = null;
+      btn.textContent = t('btnVoice');
+      btn.style.background = '';
+    };
+    speechRec.onerror = () => {
+      speechRec = null;
+      btn.textContent = t('btnVoice');
+      btn.style.background = '';
+    };
+    speechRec.start();
+    return;
+  }
+
+  // Fallback for Firefox & all browsers: MediaRecorder -> /api/transcribe
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    audioChunks = [];
+    mediaRecorder = new MediaRecorder(stream);
+    mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
+    mediaRecorder.onstop = async () => {
+      stream.getTracks().forEach(tr => tr.stop());
+      const blob = new Blob(audioChunks, { type: 'audio/webm' });
+      const fd = new FormData();
+      fd.append('audio', blob, 'voice.webm');
+      fd.append('lang_code', lang === 'ar' ? 'ar-SA' : 'en-US');
+      btn.textContent = '⏳ ...';
+      try {
+        const res = await fetch('/api/transcribe', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || 'Error');
+        promptBox.value = promptBox.value ? `${promptBox.value} ${data.text}` : data.text;
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        btn.textContent = t('btnVoice');
+        btn.style.background = '';
+      }
+    };
+    mediaRecorder.start();
+    btn.textContent = t('btnVoiceStop');
+    btn.style.background = 'rgba(239,68,68,0.25)';
+  } catch (err) {
+    alert((lang === 'ar' ? 'تعذر الوصول للميكروفون: ' : 'Microphone error: ') + err.message);
+  }
 }
 
 async function deleteProvider(id) {

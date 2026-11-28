@@ -42,15 +42,15 @@ DEFAULT_CONFIG = {
         },
         {
             "id": "huggingface_flux",
-            "name": "Hugging Face — FLUX.1-schnell (يتطلب Token مجاني)",
-            "name_en": "Hugging Face — FLUX.1-schnell (Free Token)",
+            "name": "Hugging Face — SD 3 Medium (يتطلب Token مجاني)",
+            "name_en": "Hugging Face — SD 3 Medium (Free Token)",
             "type": "huggingface",
-            "endpoint": "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
-            "model": "black-forest-labs/FLUX.1-schnell",
+            "endpoint": "https://router.huggingface.co/hf-inference/models/stabilityai/stable-diffusion-3-medium-diffusers",
+            "model": "stabilityai/stable-diffusion-3-medium-diffusers",
             "api_key": "",
             "key_url": "https://huggingface.co/settings/tokens",
-            "key_help_ar": "افتح الرابط، سجّل الدخول بحساب مجاني، أنشئ Token من نوع Read والصقه هنا.",
-            "key_help_en": "Open link, sign in, create a Read token, and paste it here.",
+            "key_help_ar": "افتح الرابط، سجّل الدخول، أنشئ Fine-grained Token بصلاحية Inference والصقه هنا.",
+            "key_help_en": "Open link, sign in, create a Fine-grained token with Inference preset, and paste it here.",
             "enabled": True,
             "builtin": True,
         },
@@ -74,6 +74,13 @@ def load_config(config_path: Path) -> dict:
                         for k in ("key_url", "key_help_ar", "key_help_en"):
                             if k not in p:
                                 p[k] = b.get(k, "")
+                        if p.get("id") == "huggingface_flux" and "FLUX.1-schnell" in p.get("endpoint", ""):
+                            p["endpoint"] = b["endpoint"]
+                            p["model"] = b["model"]
+                            p["name"] = b["name"]
+                            p["name_en"] = b["name_en"]
+                            p["key_help_ar"] = b["key_help_ar"]
+                            p["key_help_en"] = b["key_help_en"]
             return merged
         except Exception:
             pass
@@ -198,3 +205,51 @@ def generate_via_external_api(
         return
 
     raise RuntimeError(f"Unsupported provider type: {ptype}")
+
+
+def verify_provider_key(provider: dict) -> dict:
+    """Verify API key or connectivity for a provider."""
+    ptype = provider.get("type", "pollinations")
+    api_key = (provider.get("api_key") or "").strip()
+
+    if ptype == "pollinations":
+        try:
+            req = urllib.request.Request(
+                "https://image.pollinations.ai/prompt/apple?model=flux&width=64&height=64&nologo=true",
+                headers={"User-Agent": "RX580-Local-Image-Gen/1.0"},
+                method="HEAD",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                if resp.status < 400:
+                    return {"ok": True, "message": "✅ متصل وجاهز (لا يحتاج مفتاح)"}
+        except Exception as exc:
+            return {"ok": False, "message": f"❌ تعذر الاتصال: {exc}"}
+
+    if ptype == "huggingface":
+        if not api_key:
+            return {"ok": False, "message": "⚠️ يرجى إدخال مفتاح Hugging Face أولاً"}
+        try:
+            req = urllib.request.Request(
+                "https://huggingface.co/api/whoami-v2",
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "User-Agent": "RX580-Local-Image-Gen/1.0",
+                },
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+                user = data.get("name") or data.get("fullname") or "OK"
+                return {"ok": True, "message": f"✅ المفتاح صحيح (الحساب: {user})"}
+        except urllib.error.HTTPError as exc:
+            if exc.code in (401, 403):
+                return {"ok": False, "message": "❌ المفتاح غير صالح أو منتهي الصلاحية"}
+            return {"ok": False, "message": f"❌ خطأ HTTP {exc.code}"}
+        except Exception as exc:
+            return {"ok": False, "message": f"❌ تعذر الفحص: {exc}"}
+
+    if ptype == "openai_compatible":
+        if not api_key:
+            return {"ok": False, "message": "⚠️ يرجى إدخال API Key أولاً"}
+        return {"ok": True, "message": "✅ تم حفظ المفتاح (صيغة مقبولة)"}
+
+    return {"ok": False, "message": "❌ نوع مزود غير معروف"}

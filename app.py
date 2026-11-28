@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from typing import List, Optional
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -21,6 +21,7 @@ from providers import (
     load_config,
     save_config,
     translate_ar_to_en,
+    verify_provider_key,
 )
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -258,6 +259,50 @@ def api_delete_provider(provider_id: str):
         cfg["active_engine"] = "local"
     save_config(CONFIG_PATH, cfg)
     return cfg
+
+
+@app.post("/api/providers/{provider_id}/verify")
+def api_verify_provider(provider_id: str):
+    cfg = load_config(CONFIG_PATH)
+    provider = next((p for p in cfg.get("providers", []) if p["id"] == provider_id), None)
+    if not provider:
+        raise HTTPException(status_code=404, detail="Provider not found")
+    return verify_provider_key(provider)
+
+
+@app.post("/api/transcribe")
+async def api_transcribe(audio: UploadFile = File(...), lang_code: str = Form("ar-SA")):
+    import shutil
+    import tempfile
+    import speech_recognition as sr
+
+    if not shutil.which("ffmpeg"):
+        raise HTTPException(status_code=500, detail="ffmpeg is not installed")
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        raw_path = Path(tmpdir) / "input.webm"
+        wav_path = Path(tmpdir) / "input.wav"
+        raw_path.write_bytes(await audio.read())
+
+        proc = subprocess.run(
+            ["ffmpeg", "-y", "-i", str(raw_path), "-ar", "16000", "-ac", "1", str(wav_path)],
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0 or not wav_path.is_file():
+            raise HTTPException(status_code=400, detail="تعذر معالجة الملف الصوتي")
+
+        recognizer = sr.Recognizer()
+        with sr.AudioFile(str(wav_path)) as source:
+            audio_data = recognizer.record(source)
+
+        try:
+            text = recognizer.recognize_google(audio_data, language=lang_code)
+            return {"text": text}
+        except sr.UnknownValueError:
+            raise HTTPException(status_code=400, detail="لم يتم التعرف على كلام واضح، حاول التحدث بوضوح")
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"خطأ في خدمة التعرف الصوتي: {exc}")
 
 
 @app.post("/api/translate")
